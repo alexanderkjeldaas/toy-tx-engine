@@ -1,3 +1,24 @@
+//! Account business reducer.
+//!
+//! ```text
+//! ... ManagedReducer ...
+//!           │ Transaction
+//!           ▼
+//! ┌──────────────── AccountReducer ─────────────────┐
+//! │ accounts: client ──► Account                    │
+//! │ deposits: (client, tx) ──► DepositRecord        │
+//! │                                                  │
+//! │ Deposit / Withdrawal / Dispute / Resolve /       │
+//! │ Chargeback                                       │
+//! └─────────────────────────┬────────────────────────┘
+//!                           ▼
+//!                   Accounts / errors
+//!                           ...
+//! ```
+//!
+//! `locked` is reporting state: it becomes true on chargeback and never
+//! clears, but it does not gate later transactions.
+
 use crate::domain::{
     Account, Amount4, ClientId, DepositRecord, DepositState, Operation, PositiveAmount4,
     Transaction, TxId,
@@ -24,9 +45,6 @@ impl ShardKey for Account {
 pub enum BusinessError {
     #[error("account {client} does not exist")]
     UnknownAccount { client: ClientId },
-
-    #[error("account {client} is locked")]
-    AccountLocked { client: ClientId },
 
     #[error("duplicate transaction id {tx} for client {client}")]
     DuplicateTx { client: ClientId, tx: TxId },
@@ -94,15 +112,11 @@ impl AccountReducer {
             return Err(BusinessError::DuplicateTx { client, tx });
         }
 
-        let current_available = match self.accounts.get(&client) {
-            Some(account) => {
-                if account.locked {
-                    return Err(BusinessError::AccountLocked { client });
-                }
-                account.available
-            }
-            None => Amount4::ZERO,
-        };
+        let current_available = self
+            .accounts
+            .get(&client)
+            .map(|account| account.available)
+            .unwrap_or(Amount4::ZERO);
 
         let new_available = current_available
             .checked_add(amount.get())
@@ -129,10 +143,6 @@ impl AccountReducer {
             .accounts
             .get_mut(&client)
             .ok_or(BusinessError::UnknownAccount { client })?;
-
-        if account.locked {
-            return Err(BusinessError::AccountLocked { client });
-        }
 
         let available = account.available.checked_sub(amount.get()).ok_or(
             BusinessError::InsufficientAvailable {
@@ -166,10 +176,6 @@ impl AccountReducer {
             .accounts
             .get_mut(&client)
             .ok_or(BusinessError::UnknownAccount { client })?;
-
-        if account.locked {
-            return Err(BusinessError::AccountLocked { client });
-        }
 
         let available = account.available.checked_sub(record.amount.get()).ok_or(
             BusinessError::InsufficientAvailable {
@@ -403,14 +409,34 @@ mod tests {
         assert_eq!(account.held.to_string(), "0.0000");
         assert!(account.locked);
 
-        assert!(matches!(
-            reducer.apply_transaction(Transaction {
+        // Locked is reporting state, not an operational gate.
+        deposit(&mut reducer, client(1), tx(11), "2.00");
+        reducer
+            .apply_transaction(Transaction {
                 client: client(1),
                 tx: tx(11),
-                operation: Operation::Deposit(amount("1.00")),
-            }),
-            Err(BusinessError::AccountLocked { .. })
-        ));
+                operation: Operation::Dispute,
+            })
+            .unwrap();
+        reducer
+            .apply_transaction(Transaction {
+                client: client(1),
+                tx: tx(11),
+                operation: Operation::Resolve,
+            })
+            .unwrap();
+        reducer
+            .apply_transaction(Transaction {
+                client: client(1),
+                tx: tx(12),
+                operation: Operation::Withdrawal(amount("0.50")),
+            })
+            .unwrap();
+
+        let account = reducer.accounts.get(&client(1)).unwrap();
+        assert_eq!(account.available.to_string(), "1.5000");
+        assert_eq!(account.held.to_string(), "0.0000");
+        assert!(account.locked);
     }
 
     #[test]

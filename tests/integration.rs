@@ -118,20 +118,20 @@ resolve,1,1
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn chargeback_locks_and_later_deposit_is_an_error() {
+async fn chargeback_locks_but_processing_continues() {
     let csv = "\
 deposit,1,1,100.00
 dispute,1,1
 chargeback,1,1
 deposit,1,2,1.00
+withdrawal,1,3,0.50
 ";
     let (accounts, errors, _) = run_csv(csv, 100, vec![2, 2]).await;
     assert_eq!(accounts.len(), 1);
-    assert_eq!(accounts[0].available.to_string(), "0.0000");
+    assert_eq!(accounts[0].available.to_string(), "0.5000");
     assert_eq!(accounts[0].held.to_string(), "0.0000");
     assert!(accounts[0].locked);
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].to_string().contains("locked"));
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -231,6 +231,28 @@ async fn oversized_amount_is_a_row_error_not_a_panic() {
     assert!(accounts.is_empty());
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].to_string().contains("too large"), "{errors:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spaced_csv_and_single_decimal_amounts_parse() {
+    let csv = "\
+type, client, tx, amount
+deposit, 1, 1, 1.0
+deposit, 2, 2, 2.0
+deposit, 1, 3, 2.0
+withdrawal, 1, 4, 1.5
+withdrawal, 2, 5, 3.0 
+";
+    let (accounts, errors, _) = run_csv(csv, 100, vec![2, 2]).await;
+
+    assert_eq!(accounts.len(), 2);
+    assert_eq!(accounts[0].client.0, 1);
+    assert_eq!(accounts[0].available.to_string(), "1.5000");
+    assert_eq!(accounts[0].held.to_string(), "0.0000");
+    assert_eq!(accounts[1].client.0, 2);
+    assert_eq!(accounts[1].available.to_string(), "2.0000");
+    assert_eq!(accounts[1].held.to_string(), "0.0000");
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
