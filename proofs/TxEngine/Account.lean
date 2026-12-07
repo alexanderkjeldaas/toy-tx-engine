@@ -607,10 +607,12 @@ end TxEngine
 
 namespace TxEngine
 
+-- The empty account satisfies all reducer invariants.
 theorem empty_invariant : invariant State.empty := by
   simp [invariant, State.empty, keysNodup, positiveDeposits, disputedSum,
     chargedBackSum, sumAmounts, stateAmount]
 
+-- A successful deposit preserves the account invariant.
 theorem doDeposit_preserves_invariant
     (s : State) (client tx : Nat) (amount : Int) (s' : State)
     (hinv : invariant s) (h : doDeposit s client tx amount = .ok s') :
@@ -621,6 +623,7 @@ theorem doDeposit_preserves_invariant
   · simp [hlock] at h
     exact doDepositUnfrozen_preserves_invariant s client tx amount s' hinv h
 
+-- A successful withdrawal preserves the account invariant.
 theorem doWithdraw_preserves_invariant
     (s : State) (amount : Int) (s' : State)
     (hinv : invariant s) (h : doWithdraw s amount = .ok s') :
@@ -631,6 +634,7 @@ theorem doWithdraw_preserves_invariant
   · simp [hlock] at h
     exact doWithdrawUnfrozen_preserves_invariant s amount s' hinv h
 
+-- A successful dispute preserves the account invariant.
 theorem doDispute_preserves_invariant
     (s : State) (tx : Nat) (s' : State)
     (hinv : invariant s) (h : doDispute s tx = .ok s') :
@@ -641,6 +645,7 @@ theorem doDispute_preserves_invariant
   · simp [hlock] at h
     exact doDisputeUnfrozen_preserves_invariant s tx s' hinv h
 
+-- A successful resolve preserves the account invariant.
 theorem doResolve_preserves_invariant
     (s : State) (tx : Nat) (s' : State)
     (hinv : invariant s) (h : doResolve s tx = .ok s') :
@@ -651,6 +656,7 @@ theorem doResolve_preserves_invariant
   · simp [hlock] at h
     exact doResolveUnfrozen_preserves_invariant s tx s' hinv h
 
+-- A successful chargeback preserves the account invariant.
 theorem doChargeback_preserves_invariant
     (s : State) (tx : Nat) (s' : State)
     (hinv : invariant s) (h : doChargeback s tx = .ok s') :
@@ -661,6 +667,7 @@ theorem doChargeback_preserves_invariant
   · simp [hlock] at h
     exact doChargebackUnfrozen_preserves_invariant s tx s' hinv h
 
+-- Any successful operation preserves the account invariant.
 theorem apply_preserves_invariant
     (s : State) (tr : Transaction) (s' : State)
     (hinv : invariant s) (h : apply s tr = .ok s') :
@@ -694,6 +701,7 @@ def process (s : State) : List Transaction → Except Error State
       | .error error => .error error
       | .ok s' => process s' rest
 
+-- A successful transaction prefix preserves the account invariant.
 theorem process_preserves_invariant
     (s : State) (txs : List Transaction) (s' : State)
     (hinv : invariant s) (h : process s txs = .ok s') :
@@ -711,6 +719,7 @@ theorem process_preserves_invariant
           simp [happly] at h
           exact ih s'' (apply_preserves_invariant s tr s'' hinv happly) h
 
+-- Every operation on a frozen account returns an error.
 theorem apply_frozen_error
     (s : State) (tr : Transaction) (h : s.locked = true) :
     ∃ error, apply s tr = .error error := by
@@ -720,9 +729,11 @@ theorem apply_frozen_error
 def total (s : State) : Int :=
   s.available + s.held
 
+-- The derived total is exactly available plus held.
 theorem total_eq_available_add_held (s : State) :
     total s = s.available + s.held := rfl
 
+-- Cumulative withdrawals never exceed total deposits.
 theorem invariant_no_over_withdraw (s : State) (h : invariant s) :
     s.withdrawn ≤ sumAmounts s.deposits := by
   rcases h with ⟨_, hpos, _, hcons, _, hava, hheldnonneg, hwithdrawn⟩
@@ -731,18 +742,21 @@ theorem invariant_no_over_withdraw (s : State) (h : invariant s) :
   simp [chargedBackSum] at hcons hcharged
   omega
 
+-- A charged-back deposit forces the account to be locked.
 theorem invariant_chargeback_locked (s : State) (h : invariant s) :
     chargedBackSum s.deposits > 0 → s.locked = true := by
   rcases h with ⟨_, _, _, _, hlock, _, _, _⟩
   intro hcb
   exact hlock.mpr hcb
 
+-- No transaction prefix can withdraw more than was deposited.
 theorem process_no_over_withdraw
     (s : State) (txs : List Transaction) (s' : State)
     (hinv : invariant s) (h : process s txs = .ok s') :
     s'.withdrawn ≤ sumAmounts s'.deposits :=
   invariant_no_over_withdraw s' (process_preserves_invariant s txs s' hinv h)
 
+-- Any charged-back state produced by processing is locked.
 theorem process_chargeback_locked
     (s : State) (txs : List Transaction) (s' : State)
     (hinv : invariant s) (h : process s txs = .ok s')

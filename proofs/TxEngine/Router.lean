@@ -24,6 +24,7 @@ def child (r : Router) (shard : Nat) : Router :=
     nextWidth := r.nextWidth,
     expected := r.expected + shard * 2 ^ r.offset }
 
+-- A routed shard always fits within the current bit window.
 theorem route_lt (r : Router) (key shard : Nat) (h : route r key = some shard) :
     shard < 2 ^ r.width := by
   by_cases hdom : key % 2 ^ r.offset = r.expected
@@ -32,6 +33,7 @@ theorem route_lt (r : Router) (key shard : Nat) (h : route r key = some shard) :
     exact Nat.mod_lt _ (Nat.two_pow_pos r.width)
   · simp [route, hdom] at h
 
+-- A successful route satisfies the router low-bit domain assertion.
 theorem route_domain (r : Router) (key shard : Nat) (h : route r key = some shard) :
     inDomain r key := by
   by_cases hdom : key % 2 ^ r.offset = r.expected
@@ -41,9 +43,11 @@ theorem route_domain (r : Router) (key shard : Nat) (h : route r key = some shar
 theorem child_offset (r : Router) (shard : Nat) :
     (child r shard).offset = r.offset + r.width := rfl
 
+-- The child router asserts the parent shard bits.
 theorem child_expected (r : Router) (shard : Nat) :
     (child r shard).expected = r.expected + shard * 2 ^ r.offset := rfl
 
+-- Two adjacent bit windows reconstruct the covered low key bits.
 theorem mod_window (o w key : Nat) :
     key % (2 ^ (o + w)) =
       key % 2 ^ o + 2 ^ o * ((key / 2 ^ o) % 2 ^ w) := by
@@ -77,6 +81,7 @@ theorem mod_window (o w key : Nat) :
     _ = r + 2 ^ o * s := by
       rw [Nat.mod_eq_of_lt hA]
 
+-- A child router accepts the parent key and routes the next window.
 theorem child_accepts_parent
     (r : Router) (key shard : Nat) (h : route r key = some shard) :
     route (child r shard) key =

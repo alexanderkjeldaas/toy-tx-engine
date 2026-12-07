@@ -11,6 +11,7 @@ def run (s : State) : List Transaction → State × List Error
           let result := run s rest
           (result.1, e :: result.2)
 
+-- Once frozen, processing any transaction list leaves the account unchanged.
 theorem run_frozen
     (s : State) (txs : List Transaction) (h : s.locked = true) :
     (run s txs).1 = s := by
@@ -22,6 +23,7 @@ theorem run_frozen
       simp [herror]
       exact ih s h
 
+-- Processing a list, including rejected operations, preserves the invariant.
 theorem run_preserves_invariant
     (s : State) (txs : List Transaction) (result : State × List Error)
     (hinv : invariant s) (h : run s txs = result) :
@@ -46,12 +48,14 @@ theorem run_preserves_invariant
           simp [happly] at h
           exact ih s'' result (apply_preserves_invariant s tr s'' hinv happly) h
 
+-- Processing a list never withdraws more than was deposited.
 theorem run_no_over_withdraw
     (s : State) (txs : List Transaction) (s' : State) (errors : List Error)
     (hinv : invariant s) (h : run s txs = (s', errors)) :
     s'.withdrawn ≤ sumAmounts s'.deposits :=
   invariant_no_over_withdraw s' (run_preserves_invariant s txs (s', errors) hinv h)
 
+-- Any charged-back result produced by processing is locked.
 theorem run_chargeback_locked
     (s : State) (txs : List Transaction) (s' : State) (errors : List Error)
     (hinv : invariant s) (h : run s txs = (s', errors))
@@ -65,6 +69,7 @@ def txFor (c : ClientId) (txs : List Transaction) : List Transaction :=
 def runClient (c : ClientId) (txs : List Transaction) : State :=
   (run State.empty (txFor c txs)).1
 
+-- Every per-client reduction satisfies the account invariant.
 theorem runClient_invariant (c : ClientId) (txs : List Transaction) :
     invariant (runClient c txs) := by
   unfold runClient
@@ -85,6 +90,7 @@ def runClients (budget : Nat) (txs : List Transaction) :
         | none => none
       else none
 
+-- A budget fitting each client state suffices to process every client.
 theorem runClients_complete
     (budget : Nat) (txs : List Transaction) (clients : List ClientId)
     (hfit : ∀ c, c ∈ clients → clientSize c txs ≤ budget) :
@@ -110,6 +116,7 @@ theorem runClients_complete
         · exact runClient_invariant c txs
         · exact hinvs pair hp
 
+-- Routing to a shard then filtering by client recovers that client list.
 theorem filter_shard_filter_client
     (shardOf : ClientId → Nat) (c : ClientId) (shard : Nat)
     (hshard : shardOf c = shard) (txs : List Transaction) :
@@ -131,6 +138,7 @@ def runClientFromShard
     (txs : List Transaction) : State :=
   runClient c (txs.filter (fun tr => shardOf tr.client = shard))
 
+-- Sharding does not change a client result.
 theorem runClient_from_shard_eq
     (shardOf : ClientId → Nat) (shard : Nat) (c : ClientId)
     (hshard : shardOf c = shard) (txs : List Transaction) :
