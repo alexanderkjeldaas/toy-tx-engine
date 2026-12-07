@@ -166,14 +166,20 @@ thaw while data is flowing, but the scheduler does not do that yet.
 ## Layout
 
 ```text
-src/domain/          ids, amounts, operations, accounts, deposit records
-src/accounts.rs      AccountReducer + business state machine
-src/mapper.rs        CSV -> Transaction validation
-src/engine/router.rs recursive bit-window router
-src/engine/resource.rs Resources/Usage/ResourcePolicy
-src/engine/reducer.rs  business reducer contract
-src/engine/managed.rs  async reducer wrapper, spill/thaw protocol
+src/domain.rs           domain module root
+src/domain/             ids, amounts, operations, accounts, deposit records
+src/accounts.rs         AccountReducer + business state machine
+src/mapper.rs           CSV -> Transaction validation
+src/engine.rs           engine module root
+src/engine/router.rs    recursive bit-window router
+src/engine/resource.rs  Resources/Usage/ResourcePolicy
+src/engine/reducer.rs   business reducer contract
+src/engine/managed.rs   async reducer wrapper, spill/thaw protocol
 src/engine/mapreduce.rs scheduler, sharding, promotion
-src/main.rs          CLI and CSV output
-tests/integration.rs end-to-end sharding/freeze/thaw/promotion tests
+src/main.rs             CLI and CSV output
+tests/integration.rs    end-to-end sharding/freeze/thaw/promotion tests
+tests/properties.rs     budget and router-schedule invariance properties
 ```
+
+Property tests live next to the code they cover (`src/accounts/proptests.rs`,
+`src/domain/amount/proptests.rs`, and `src/engine/router/proptests.rs`).
