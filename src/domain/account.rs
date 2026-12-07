@@ -2,12 +2,14 @@ use super::{Amount4, ClientId, PositiveAmount4};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Current balances and lock state for one client.
+/// Current balances and frozen state for one client.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     pub client: ClientId,
     pub available: Amount4,
     pub held: Amount4,
+    /// Once true (chargeback), the account is immutable and all later
+    /// transactions are rejected.
     pub locked: bool,
 }
 

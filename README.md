@@ -93,9 +93,13 @@ The deposit registry is the resource unit: `used = deposits.len()`.
 
 ### Assumptions
 
-- `locked` is reporting state, not an operational gate. Deposits, withdrawals,
-  disputes, resolves, and chargebacks continue to be processed after a
-  chargeback; `locked` only moves from false to true and is never cleared.
+- A deposit row is a **request to deposit**, and a withdrawal row is a
+  **request to withdraw**. A reported balance reflects only accepted requests;
+  a failed row does not mean the operation happened externally.
+- A chargeback immediately **freezes** the account. Frozen means immutable:
+  every later deposit, withdrawal, dispute, resolve, or chargeback is rejected,
+  and the frozen account's reported balances do not reflect any of those
+  rejected operations.
 - A dispute that would make `available` negative is an error and leaves the
   account unchanged.
 - A missing deposit and a deposit belonging to another client are both reported
@@ -110,6 +114,12 @@ The deposit registry is the resource unit: `used = deposits.len()`.
 - Errors from a reducer are buffered until that reducer is a leaf that actually
   finishes. If it is promoted, the child map-reduce replays the shard history
   and reports the errors exactly once.
+
+> **Frozen account warning:** after the last chargeback, the account is
+> immutable. Deposits, withdrawals, disputes, resolves, and chargebacks for that
+> account are rejected and are not reflected in the reported balances. External
+> systems must reconcile those rejected operations; the engine will not apply
+> them retroactively.
 
 ## Architecture diagrams
 

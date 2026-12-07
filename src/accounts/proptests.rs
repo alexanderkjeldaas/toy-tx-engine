@@ -93,6 +93,14 @@ impl RefLedger {
             _ => 0,
         };
 
+        if self
+            .accounts
+            .get(&client)
+            .is_some_and(|account| account.locked)
+        {
+            return Err(());
+        }
+
         match transaction.operation {
             Operation::Deposit(_) => {
                 if self.deposits.contains_key(&(client, tx)) {
@@ -338,17 +346,32 @@ fn target_account() -> impl Strategy<Value = TargetAccount> {
                 .sum::<u64>();
             (0u64..=max_withdrawal, Just(deposits))
         })
-        .prop_map(|(withdrawal, deposits)| TargetAccount {
-            deposits: deposits
-                .into_iter()
-                .enumerate()
-                .map(|(index, (units, state))| TargetDeposit {
-                    tx: index as u32 + 1,
-                    units,
-                    state,
-                })
-                .collect(),
-            withdrawal,
+        .prop_map(|(withdrawal, deposits)| {
+            let mut saw_chargeback = false;
+            TargetAccount {
+                deposits: deposits
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (units, state))| {
+                        let state = if state == TargetState::ChargedBack {
+                            if saw_chargeback {
+                                TargetState::Disputed
+                            } else {
+                                saw_chargeback = true;
+                                TargetState::ChargedBack
+                            }
+                        } else {
+                            state
+                        };
+                        TargetDeposit {
+                            tx: index as u32 + 1,
+                            units,
+                            state,
+                        }
+                    })
+                    .collect(),
+                withdrawal,
+            }
         })
 }
 
@@ -463,8 +486,20 @@ fn spurious_candidates(target: &TargetAccount) -> Vec<Transaction> {
 
 fn locked_target() -> impl Strategy<Value = TargetAccount> {
     target_account().prop_map(|mut target| {
-        if let Some(first) = target.deposits.first_mut() {
-            first.state = TargetState::ChargedBack;
+        let mut saw_chargeback = false;
+        for deposit in &mut target.deposits {
+            if deposit.state == TargetState::ChargedBack {
+                if saw_chargeback {
+                    deposit.state = TargetState::Disputed;
+                } else {
+                    saw_chargeback = true;
+                }
+            }
+        }
+        if !saw_chargeback {
+            if let Some(first) = target.deposits.first_mut() {
+                first.state = TargetState::ChargedBack;
+            }
         }
         let max_withdrawal = target
             .deposits
@@ -602,7 +637,7 @@ proptest! {
     }
 
     #[test]
-    fn locked_account_continues_processing_valid_operations(target in locked_target()) {
+    fn frozen_account_rejects_all_later_operations(target in locked_target()) {
         let mut reference = RefLedger::default();
         let mut reducer = AccountReducer::default();
         let mut locked = locked_clients(&reducer);
@@ -617,34 +652,37 @@ proptest! {
 
         prop_assert!(locked.contains(&0));
         prop_assert_eq!(actual_accounts(&reducer), reference.accounts_view());
+        let before_accounts = actual_accounts(&reducer);
+        let before_deposits = actual_deposits(&reducer);
 
+        let existing_tx = target.deposits.first().map(|deposit| deposit.tx).unwrap_or(1);
         let tail = [
             deposit(0, 100_000, 5_000),
-            dispute(0, 100_000),
-            resolve(0, 100_000),
             withdrawal(0, 100_001, 1_000),
-            deposit(0, 100_002, 2_000),
-            withdrawal(0, 100_003, 500),
+            dispute(0, existing_tx),
+            resolve(0, existing_tx),
+            chargeback(0, existing_tx),
+            dispute(0, 100_002),
         ];
 
         for (index, transaction) in tail.iter().enumerate() {
             let expected = reference.apply(transaction);
             let actual = reducer.apply_transaction(*transaction);
             prop_assert!(
-                actual.is_ok() && expected.is_ok(),
-                "post-lock operation {index} failed: {:?}",
+                actual.is_err() && expected.is_err(),
+                "frozen operation {index} was accepted: {:?}",
                 transaction
             );
             prop_assert_eq!(
                 actual_accounts(&reducer),
-                reference.accounts_view(),
-                "post-lock accounts after step {}",
+                before_accounts.clone(),
+                "frozen accounts changed after step {}",
                 index
             );
             prop_assert_eq!(
                 actual_deposits(&reducer),
-                reference.deposits_view(),
-                "post-lock deposits after step {}",
+                before_deposits.clone(),
+                "frozen deposits changed after step {}",
                 index
             );
             let next_locked = locked_clients(&reducer);

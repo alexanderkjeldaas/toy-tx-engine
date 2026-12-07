@@ -118,7 +118,7 @@ resolve,1,1
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn chargeback_locks_but_processing_continues() {
+async fn chargeback_freezes_account_and_later_operations_error() {
     let csv = "\
 deposit,1,1,100.00
 dispute,1,1
@@ -128,10 +128,13 @@ withdrawal,1,3,0.50
 ";
     let (accounts, errors, _) = run_csv(csv, 100, vec![2, 2]).await;
     assert_eq!(accounts.len(), 1);
-    assert_eq!(accounts[0].available.to_string(), "0.5000");
+    assert_eq!(accounts[0].available.to_string(), "0.0000");
     assert_eq!(accounts[0].held.to_string(), "0.0000");
     assert!(accounts[0].locked);
-    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors
+        .iter()
+        .all(|error| error.to_string().contains("frozen")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

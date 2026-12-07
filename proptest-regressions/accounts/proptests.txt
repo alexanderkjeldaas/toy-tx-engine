@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 49fd97eca90a5d81f58bd740cdfbe5302b4df472dda5cfe597f766a2f35c3d12 # shrinks to target = TargetAccount { deposits: [TargetDeposit { tx: 1, units: 1, state: ChargedBack }, TargetDeposit { tx: 2, units: 1, state: ChargedBack }], withdrawal: 0 }
+cc d828b16ff9fd4f5ef65a22bd7c09ac55f78359db659e1dfe08fa8797fa462242 # shrinks to target = TargetAccount { deposits: [TargetDeposit { tx: 1, units: 1, state: ChargedBack }, TargetDeposit { tx: 2, units: 1, state: ChargedBack }], withdrawal: 0 }
+cc b7cf0e2be7c207d5f4c96e60105d4b35286309497a1b19f1de9a2ccf2b3ae617 # shrinks to target = TargetAccount { deposits: [TargetDeposit { tx: 1, units: 1, state: ChargedBack }, TargetDeposit { tx: 2, units: 1, state: ChargedBack }], withdrawal: 0 }, random_candidates = []
