@@ -39,6 +39,19 @@ client,available,held,total,locked
 2,2,0,2,false
 ```
 
+### Golden example
+
+`transactions.csv` is a valid end-to-end example covering deposits,
+withdrawals, disputes, resolves, and a chargeback freeze. Its expected account
+output is `accounts-golden.csv`.
+
+```sh
+cargo run -- transactions.csv > accounts.csv
+diff -q accounts.csv accounts-golden.csv && echo "OK" || echo "FAILED"
+```
+
+`accounts.csv` is generated output and is ignored by git.
+
 ## Domain
 
 ```rust
@@ -87,9 +100,15 @@ Deposited --Dispute--> Disputed --Resolve--> Resolved
                            +--Chargeback--> ChargedBack + account locked
 ```
 
-Terminal records are retained. This gives precise errors for later
-resolve/chargeback/dispute attempts and keeps reducer resource usage monotonic.
-The deposit registry is the resource unit: `used = deposits.len()`.
+Deposits must be retained because a `dispute`, `resolve`, or `chargeback` row
+carries only the client and tx id: the reducer needs the original deposit amount
+and lifecycle state to move funds, reject wrong-state operations, and report
+precise errors. Terminal records are kept too, so a later operation can say
+“already resolved/charged back” rather than “unknown”, and so a reducer’s state
+only grows. The number of retained deposit records is the dominant growing
+memory cost, so one deposit record is one resource unit:
+`used = deposits.len()`. This is why reducer state can grow and why the
+map-reduce needs freeze/spill and promotion.
 
 ### Assumptions
 
