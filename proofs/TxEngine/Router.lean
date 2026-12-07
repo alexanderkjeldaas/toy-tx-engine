@@ -24,26 +24,27 @@ def child (r : Router) (shard : Nat) : Router :=
     nextWidth := r.nextWidth,
     expected := r.expected + shard * 2 ^ r.offset }
 
+-- A successful route exposes the domain bits and the extracted shard.
+theorem route_some (r : Router) (key shard : Nat) (h : route r key = some shard) :
+    key % 2 ^ r.offset = r.expected ∧
+      shard = (key / 2 ^ r.offset) % 2 ^ r.width := by
+  by_cases hdom : key % 2 ^ r.offset = r.expected
+  · simp [route, hdom] at h
+    exact ⟨hdom, h.symm⟩
+  · simp [route, hdom] at h
+
 -- A routed shard always fits within the current bit window.
 theorem route_lt (r : Router) (key shard : Nat) (h : route r key = some shard) :
     shard < 2 ^ r.width := by
-  by_cases hdom : key % 2 ^ r.offset = r.expected
-  · simp [route, hdom] at h
-    rw [← h]
-    exact Nat.mod_lt _ (Nat.two_pow_pos r.width)
-  · simp [route, hdom] at h
+  have hs := route_some r key shard h
+  rw [hs.2]
+  exact Nat.mod_lt _ (Nat.two_pow_pos r.width)
 
 -- A successful route satisfies the router low-bit domain assertion.
 theorem route_domain (r : Router) (key shard : Nat) (h : route r key = some shard) :
-    inDomain r key := by
-  by_cases hdom : key % 2 ^ r.offset = r.expected
-  · exact hdom
-  · simp [route, hdom] at h
+    inDomain r key :=
+  (route_some r key shard h).1
 
-theorem child_offset (r : Router) (shard : Nat) :
-    (child r shard).offset = r.offset + r.width := rfl
-
--- The child router asserts the parent shard bits.
 theorem child_expected (r : Router) (shard : Nat) :
     (child r shard).expected = r.expected + shard * 2 ^ r.offset := rfl
 
@@ -86,12 +87,9 @@ theorem child_accepts_parent
     (r : Router) (key shard : Nat) (h : route r key = some shard) :
     route (child r shard) key =
       some ((key / 2 ^ (r.offset + r.width)) % 2 ^ r.nextWidth) := by
-  have hdom : key % 2 ^ r.offset = r.expected := route_domain r key shard h
-  have hshard : (key / 2 ^ r.offset) % 2 ^ r.width = shard := by
-    by_cases hd : key % 2 ^ r.offset = r.expected
-    · simp [route, hd] at h
-      exact h
-    · exact False.elim (hd hdom)
+  have hs := route_some r key shard h
+  have hdom : key % 2 ^ r.offset = r.expected := hs.1
+  have hshard : (key / 2 ^ r.offset) % 2 ^ r.width = shard := hs.2.symm
   have hchildDom : inDomain (child r shard) key := by
     unfold inDomain child
     rw [mod_window r.offset r.width key, hdom, hshard, Nat.mul_comm]

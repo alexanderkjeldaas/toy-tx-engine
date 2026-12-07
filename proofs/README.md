@@ -16,7 +16,7 @@ modeled here.
 | Rust | Lean |
 |---|---|
 | `src/domain` | `TxEngine/Account.lean`, domain definitions at the top |
-| `src/accounts.rs` | `TxEngine/Account.lean`, `State`, `doDeposit`, `doWithdraw`, `doDispute`, `doResolve`, `doChargeback`, `apply`, `run` |
+| `src/accounts.rs` | `TxEngine/Account.lean`, `State`, `apply` (frozen guard plus dispatch), the `do*` operation bodies, and `run` |
 | `src/engine/router.rs` | `TxEngine/Router.lean`, `Router`, `route`, `child` |
 | `src/engine/mapreduce.rs` | `TxEngine/MapReduce.lean`, `run`, `runClient`, `runClients`, sharding theorems |
 
@@ -34,13 +34,13 @@ Reducer invariants:
 - `apply_frozen_error`: every operation on a frozen account returns an error.
 - `run_frozen`: after an account is frozen, processing any transaction list
   leaves its state unchanged. This is the lock-monotonicity/immutability proof.
-- `invariant_no_over_withdraw`, `process_no_over_withdraw`,
-  `run_no_over_withdraw`: cumulative withdrawals never exceed deposits.
-- `invariant_chargeback_locked`, `process_chargeback_locked`,
-  `run_chargeback_locked`: any state containing a charged-back deposit is
-  marked locked.
-- `doDeposit`, `doWithdraw`, `doDispute`, `doResolve`, and `doChargeback`
-  reject all operations on a locked account.
+- `invariant_no_over_withdraw`, `run_no_over_withdraw`: cumulative withdrawals
+  never exceed deposits.
+- `invariant_chargeback_locked`, `run_chargeback_locked`: any state containing
+  a charged-back deposit is marked locked.
+- `apply` centralizes the frozen guard; `doDeposit`, `doWithdraw`,
+  `doDispute`, `doResolve`, and `doChargeback` are the unfrozen operation
+  bodies, matching the Rust methods after the guard has been checked.
 - `invariant` also contains `held = disputedSum deposits` and a conservation
   equation:
   `available + held + withdrawn + chargedBackSum = sumAmounts`.

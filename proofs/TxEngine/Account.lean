@@ -69,14 +69,6 @@ def chargedBackSum (ds : List (TxId × DepositRecord)) : Int :=
 def keysNodup (ds : List (TxId × DepositRecord)) : Prop :=
   (ds.map (fun p => p.1)).Nodup
 
-theorem lookupDeposit_cons_same (tx r rest) :
-    lookupDeposit tx ((tx, r) :: rest) = some r := by
-  simp [lookupDeposit]
-
-theorem lookupDeposit_cons_other (tx k r rest) (h : k ≠ tx) :
-    lookupDeposit tx ((k, r) :: rest) = lookupDeposit tx rest := by
-  simp [lookupDeposit, h]
-
 theorem lookupDeposit_none_not_mem (tx ds) (h : lookupDeposit tx ds = none) :
     tx ∉ ds.map (fun p => p.1) := by
   induction ds with
@@ -109,24 +101,6 @@ theorem lookupDeposit_none_of_not_mem (tx ds) (h : tx ∉ ds.map (fun p => p.1))
         apply h
         simp only [List.map_cons, List.mem_cons]
         exact Or.inr hmem
-
-theorem stateAmount_setDepositState_none
-    (tx : TxId) (newState : DepositState) (target : DepositState)
-    (ds : List (TxId × DepositRecord))
-    (h : tx ∉ ds.map (fun p => p.1)) :
-    stateAmount target (setDepositState tx newState ds) = stateAmount target ds := by
-  induction ds with
-  | nil => simp [setDepositState, stateAmount]
-  | cons head rest ih =>
-      obtain ⟨k, r⟩ := head
-      by_cases hk : k = tx
-      · subst hk
-        simp at h
-      · simp [setDepositState, hk, stateAmount]
-        apply ih
-        intro hmem
-        apply h
-        simp [hmem]
 
 theorem stateAmount_setDepositState
     (tx : TxId) (newState : DepositState) (target : DepositState)
@@ -223,20 +197,6 @@ theorem positiveDeposits_head {tx r ds} (h : positiveDeposits ((tx, r) :: ds)) :
     0 < r.amount := by
   exact h (tx, r) (by simp)
 
-theorem sumAmounts_cons (tx r ds) :
-    sumAmounts ((tx, r) :: ds) = r.amount + sumAmounts ds := rfl
-
-theorem sumAmounts_nonneg {ds} (h : positiveDeposits ds) : 0 ≤ sumAmounts ds := by
-  induction ds with
-  | nil => simp [sumAmounts]
-  | cons head rest ih =>
-      obtain ⟨k, r⟩ := head
-      have hr := positiveDeposits_head (tx := k) (r := r) (ds := rest) h
-      have htail := positiveDeposits_tail (tx := k) (r := r) (ds := rest) h
-      have ih' := ih htail
-      simp only [sumAmounts]
-      omega
-
 theorem stateAmount_nonneg {target ds} (h : positiveDeposits ds) :
     0 ≤ stateAmount target ds := by
   induction ds with
@@ -308,7 +268,7 @@ end TxEngine
 
 namespace TxEngine
 
-def doDepositUnfrozen (s : State) (client tx : Nat) (amount : Int) : Except Error State :=
+def doDeposit (s : State) (client tx : Nat) (amount : Int) : Except Error State :=
   if amount ≤ 0 then
     .error .invalidAmount
   else
@@ -321,7 +281,7 @@ def doDepositUnfrozen (s : State) (client tx : Nat) (amount : Int) : Except Erro
             deposits :=
               (tx, { client := client, amount := amount, state := .deposited }) :: s.deposits }
 
-def doWithdrawUnfrozen (s : State) (amount : Int) : Except Error State :=
+def doWithdraw (s : State) (amount : Int) : Except Error State :=
   if amount ≤ 0 then
     .error .invalidAmount
   else if amount ≤ s.available then
@@ -329,7 +289,7 @@ def doWithdrawUnfrozen (s : State) (amount : Int) : Except Error State :=
   else
     .error .insufficientAvailable
 
-def doDisputeUnfrozen (s : State) (tx : Nat) : Except Error State :=
+def doDispute (s : State) (tx : Nat) : Except Error State :=
   match lookupDeposit tx s.deposits with
   | none => .error .unknownDeposit
   | some record =>
@@ -345,7 +305,7 @@ def doDisputeUnfrozen (s : State) (tx : Nat) : Except Error State :=
       else
         .error .wrongState
 
-def doResolveUnfrozen (s : State) (tx : Nat) : Except Error State :=
+def doResolve (s : State) (tx : Nat) : Except Error State :=
   match lookupDeposit tx s.deposits with
   | none => .error .unknownDeposit
   | some record =>
@@ -361,7 +321,7 @@ def doResolveUnfrozen (s : State) (tx : Nat) : Except Error State :=
       else
         .error .wrongState
 
-def doChargebackUnfrozen (s : State) (tx : Nat) : Except Error State :=
+def doChargeback (s : State) (tx : Nat) : Except Error State :=
   match lookupDeposit tx s.deposits with
   | none => .error .unknownDeposit
   | some record =>
@@ -377,38 +337,27 @@ def doChargebackUnfrozen (s : State) (tx : Nat) : Except Error State :=
       else
         .error .wrongState
 
-def doDeposit (s : State) (client tx : Nat) (amount : Int) : Except Error State :=
-  if s.locked then .error .frozen else doDepositUnfrozen s client tx amount
-
-def doWithdraw (s : State) (amount : Int) : Except Error State :=
-  if s.locked then .error .frozen else doWithdrawUnfrozen s amount
-
-def doDispute (s : State) (tx : Nat) : Except Error State :=
-  if s.locked then .error .frozen else doDisputeUnfrozen s tx
-
-def doResolve (s : State) (tx : Nat) : Except Error State :=
-  if s.locked then .error .frozen else doResolveUnfrozen s tx
-
-def doChargeback (s : State) (tx : Nat) : Except Error State :=
-  if s.locked then .error .frozen else doChargebackUnfrozen s tx
-
 def apply (s : State) (transaction : Transaction) : Except Error State :=
-  match transaction.operation with
-  | .deposit amount => doDeposit s transaction.client transaction.tx amount
-  | .withdrawal amount => doWithdraw s amount
-  | .dispute => doDispute s transaction.tx
-  | .resolve => doResolve s transaction.tx
-  | .chargeback => doChargeback s transaction.tx
+  if s.locked then
+    .error .frozen
+  else
+    match transaction.operation with
+    | .deposit amount => doDeposit s transaction.client transaction.tx amount
+    | .withdrawal amount => doWithdraw s amount
+    | .dispute => doDispute s transaction.tx
+    | .resolve => doResolve s transaction.tx
+    | .chargeback => doChargeback s transaction.tx
 
 end TxEngine
 
 namespace TxEngine
 
-theorem doDepositUnfrozen_preserves_invariant
+-- A successful deposit preserves the account invariant.
+theorem doDeposit_preserves_invariant
     (s : State) (client tx : Nat) (amount : Int) (s' : State)
-    (hinv : invariant s) (h : doDepositUnfrozen s client tx amount = .ok s') :
+    (hinv : invariant s) (h : doDeposit s client tx amount = .ok s') :
     invariant s' := by
-  unfold doDepositUnfrozen at h
+  unfold doDeposit at h
   by_cases hnonpos : amount ≤ 0
   · simp [hnonpos] at h
   · cases hlook : lookupDeposit tx s.deposits with
@@ -457,11 +406,12 @@ end TxEngine
 
 namespace TxEngine
 
-theorem doWithdrawUnfrozen_preserves_invariant
+-- A successful withdrawal preserves the account invariant.
+theorem doWithdraw_preserves_invariant
     (s : State) (amount : Int) (s' : State)
-    (hinv : invariant s) (h : doWithdrawUnfrozen s amount = .ok s') :
+    (hinv : invariant s) (h : doWithdraw s amount = .ok s') :
     invariant s' := by
-  unfold doWithdrawUnfrozen at h
+  unfold doWithdraw at h
   by_cases hnonpos : amount ≤ 0
   · simp [hnonpos] at h
   · by_cases hle : amount ≤ s.available
@@ -481,11 +431,12 @@ end TxEngine
 
 namespace TxEngine
 
-theorem doDisputeUnfrozen_preserves_invariant
+-- A successful dispute preserves the account invariant.
+theorem doDispute_preserves_invariant
     (s : State) (tx : Nat) (s' : State)
-    (hinv : invariant s) (h : doDisputeUnfrozen s tx = .ok s') :
+    (hinv : invariant s) (h : doDispute s tx = .ok s') :
     invariant s' := by
-  unfold doDisputeUnfrozen at h
+  unfold doDispute at h
   cases hlook : lookupDeposit tx s.deposits with
   | none => simp [hlook] at h
   | some record =>
@@ -522,11 +473,12 @@ end TxEngine
 
 namespace TxEngine
 
-theorem doResolveUnfrozen_preserves_invariant
+-- A successful resolve preserves the account invariant.
+theorem doResolve_preserves_invariant
     (s : State) (tx : Nat) (s' : State)
-    (hinv : invariant s) (h : doResolveUnfrozen s tx = .ok s') :
+    (hinv : invariant s) (h : doResolve s tx = .ok s') :
     invariant s' := by
-  unfold doResolveUnfrozen at h
+  unfold doResolve at h
   cases hlook : lookupDeposit tx s.deposits with
   | none => simp [hlook] at h
   | some record =>
@@ -563,11 +515,12 @@ end TxEngine
 
 namespace TxEngine
 
-theorem doChargebackUnfrozen_preserves_invariant
+-- A successful chargeback preserves the account invariant.
+theorem doChargeback_preserves_invariant
     (s : State) (tx : Nat) (s' : State)
-    (hinv : invariant s) (h : doChargebackUnfrozen s tx = .ok s') :
+    (hinv : invariant s) (h : doChargeback s tx = .ok s') :
     invariant s' := by
-  unfold doChargebackUnfrozen at h
+  unfold doChargeback at h
   cases hlook : lookupDeposit tx s.deposits with
   | none => simp [hlook] at h
   | some record =>
@@ -613,118 +566,42 @@ theorem empty_invariant : invariant State.empty := by
     chargedBackSum, sumAmounts, stateAmount]
 
 -- A successful deposit preserves the account invariant.
-theorem doDeposit_preserves_invariant
-    (s : State) (client tx : Nat) (amount : Int) (s' : State)
-    (hinv : invariant s) (h : doDeposit s client tx amount = .ok s') :
-    invariant s' := by
-  unfold doDeposit at h
-  by_cases hlock : s.locked
-  · simp [hlock] at h
-  · simp [hlock] at h
-    exact doDepositUnfrozen_preserves_invariant s client tx amount s' hinv h
-
--- A successful withdrawal preserves the account invariant.
-theorem doWithdraw_preserves_invariant
-    (s : State) (amount : Int) (s' : State)
-    (hinv : invariant s) (h : doWithdraw s amount = .ok s') :
-    invariant s' := by
-  unfold doWithdraw at h
-  by_cases hlock : s.locked
-  · simp [hlock] at h
-  · simp [hlock] at h
-    exact doWithdrawUnfrozen_preserves_invariant s amount s' hinv h
-
--- A successful dispute preserves the account invariant.
-theorem doDispute_preserves_invariant
-    (s : State) (tx : Nat) (s' : State)
-    (hinv : invariant s) (h : doDispute s tx = .ok s') :
-    invariant s' := by
-  unfold doDispute at h
-  by_cases hlock : s.locked
-  · simp [hlock] at h
-  · simp [hlock] at h
-    exact doDisputeUnfrozen_preserves_invariant s tx s' hinv h
-
--- A successful resolve preserves the account invariant.
-theorem doResolve_preserves_invariant
-    (s : State) (tx : Nat) (s' : State)
-    (hinv : invariant s) (h : doResolve s tx = .ok s') :
-    invariant s' := by
-  unfold doResolve at h
-  by_cases hlock : s.locked
-  · simp [hlock] at h
-  · simp [hlock] at h
-    exact doResolveUnfrozen_preserves_invariant s tx s' hinv h
-
--- A successful chargeback preserves the account invariant.
-theorem doChargeback_preserves_invariant
-    (s : State) (tx : Nat) (s' : State)
-    (hinv : invariant s) (h : doChargeback s tx = .ok s') :
-    invariant s' := by
-  unfold doChargeback at h
-  by_cases hlock : s.locked
-  · simp [hlock] at h
-  · simp [hlock] at h
-    exact doChargebackUnfrozen_preserves_invariant s tx s' hinv h
-
 -- Any successful operation preserves the account invariant.
 theorem apply_preserves_invariant
     (s : State) (tr : Transaction) (s' : State)
     (hinv : invariant s) (h : apply s tr = .ok s') :
     invariant s' := by
-  cases htr : tr.operation with
-  | deposit amount =>
-      have h' : doDeposit s tr.client tr.tx amount = .ok s' := by
-        simpa [apply, htr] using h
-      exact doDeposit_preserves_invariant s tr.client tr.tx amount s' hinv h'
-  | withdrawal amount =>
-      have h' : doWithdraw s amount = .ok s' := by
-        simpa [apply, htr] using h
-      exact doWithdraw_preserves_invariant s amount s' hinv h'
-  | dispute =>
-      have h' : doDispute s tr.tx = .ok s' := by
-        simpa [apply, htr] using h
-      exact doDispute_preserves_invariant s tr.tx s' hinv h'
-  | resolve =>
-      have h' : doResolve s tr.tx = .ok s' := by
-        simpa [apply, htr] using h
-      exact doResolve_preserves_invariant s tr.tx s' hinv h'
-  | chargeback =>
-      have h' : doChargeback s tr.tx = .ok s' := by
-        simpa [apply, htr] using h
-      exact doChargeback_preserves_invariant s tr.tx s' hinv h'
-
-def process (s : State) : List Transaction → Except Error State
-  | [] => .ok s
-  | tr :: rest =>
-      match apply s tr with
-      | .error error => .error error
-      | .ok s' => process s' rest
-
--- A successful transaction prefix preserves the account invariant.
-theorem process_preserves_invariant
-    (s : State) (txs : List Transaction) (s' : State)
-    (hinv : invariant s) (h : process s txs = .ok s') :
-    invariant s' := by
-  induction txs generalizing s with
-  | nil =>
-      simp [process] at h
-      subst s'
-      exact hinv
-  | cons tr rest ih =>
-      simp only [process] at h
-      cases happly : apply s tr with
-      | error error => simp [happly] at h
-      | ok s'' =>
-          simp [happly] at h
-          exact ih s'' (apply_preserves_invariant s tr s'' hinv happly) h
+  unfold apply at h
+  by_cases hlock : s.locked
+  · simp [hlock] at h
+  · simp [hlock] at h
+    cases htr : tr.operation with
+    | deposit amount =>
+        have h' : doDeposit s tr.client tr.tx amount = .ok s' := by
+          simpa [htr] using h
+        exact doDeposit_preserves_invariant s tr.client tr.tx amount s' hinv h'
+    | withdrawal amount =>
+        have h' : doWithdraw s amount = .ok s' := by
+          simpa [htr] using h
+        exact doWithdraw_preserves_invariant s amount s' hinv h'
+    | dispute =>
+        have h' : doDispute s tr.tx = .ok s' := by
+          simpa [htr] using h
+        exact doDispute_preserves_invariant s tr.tx s' hinv h'
+    | resolve =>
+        have h' : doResolve s tr.tx = .ok s' := by
+          simpa [htr] using h
+        exact doResolve_preserves_invariant s tr.tx s' hinv h'
+    | chargeback =>
+        have h' : doChargeback s tr.tx = .ok s' := by
+          simpa [htr] using h
+        exact doChargeback_preserves_invariant s tr.tx s' hinv h'
 
 -- Every operation on a frozen account returns an error.
 theorem apply_frozen_error
     (s : State) (tr : Transaction) (h : s.locked = true) :
     ∃ error, apply s tr = .error error := by
-  cases htr : tr.operation <;>
-    simp [apply, htr, doDeposit, doWithdraw, doDispute, doResolve, doChargeback, h]
+  simp [apply, h]
 
 def total (s : State) : Int :=
   s.available + s.held
@@ -749,19 +626,5 @@ theorem invariant_chargeback_locked (s : State) (h : invariant s) :
   intro hcb
   exact hlock.mpr hcb
 
--- No transaction prefix can withdraw more than was deposited.
-theorem process_no_over_withdraw
-    (s : State) (txs : List Transaction) (s' : State)
-    (hinv : invariant s) (h : process s txs = .ok s') :
-    s'.withdrawn ≤ sumAmounts s'.deposits :=
-  invariant_no_over_withdraw s' (process_preserves_invariant s txs s' hinv h)
-
--- Any charged-back state produced by processing is locked.
-theorem process_chargeback_locked
-    (s : State) (txs : List Transaction) (s' : State)
-    (hinv : invariant s) (h : process s txs = .ok s')
-    (hcb : chargedBackSum s'.deposits > 0) :
-    s'.locked = true :=
-  invariant_chargeback_locked s' (process_preserves_invariant s txs s' hinv h) hcb
 
 end TxEngine
