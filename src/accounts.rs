@@ -97,6 +97,14 @@ impl AccountReducer {
             operation,
         } = transaction;
 
+        if self
+            .accounts
+            .get(&client)
+            .is_some_and(|account| account.locked)
+        {
+            return Err(BusinessError::AccountFrozen { client });
+        }
+
         match operation {
             Operation::Deposit(amount) => self.deposit(client, tx, amount),
             Operation::Withdrawal(amount) => self.withdraw(client, amount),
@@ -112,13 +120,6 @@ impl AccountReducer {
         tx: TxId,
         amount: PositiveAmount4,
     ) -> Result<(), BusinessError> {
-        if self
-            .accounts
-            .get(&client)
-            .is_some_and(|account| account.locked)
-        {
-            return Err(BusinessError::AccountFrozen { client });
-        }
         if self.deposits.contains_key(&(client, tx)) {
             return Err(BusinessError::DuplicateTx { client, tx });
         }
@@ -155,10 +156,6 @@ impl AccountReducer {
             .get_mut(&client)
             .ok_or(BusinessError::UnknownAccount { client })?;
 
-        if account.locked {
-            return Err(BusinessError::AccountFrozen { client });
-        }
-
         let available = account.available.checked_sub(amount.get()).ok_or(
             BusinessError::InsufficientAvailable {
                 client,
@@ -172,14 +169,6 @@ impl AccountReducer {
     }
 
     fn dispute(&mut self, client: ClientId, tx: TxId) -> Result<(), BusinessError> {
-        if self
-            .accounts
-            .get(&client)
-            .is_some_and(|account| account.locked)
-        {
-            return Err(BusinessError::AccountFrozen { client });
-        }
-
         let record = match self.deposits.get(&(client, tx)) {
             Some(record) => *record,
             None => {
@@ -222,14 +211,6 @@ impl AccountReducer {
     }
 
     fn resolve(&mut self, client: ClientId, tx: TxId) -> Result<(), BusinessError> {
-        if self
-            .accounts
-            .get(&client)
-            .is_some_and(|account| account.locked)
-        {
-            return Err(BusinessError::AccountFrozen { client });
-        }
-
         let record = match self.deposits.get(&(client, tx)) {
             Some(record) => *record,
             None => {
@@ -269,14 +250,6 @@ impl AccountReducer {
     }
 
     fn chargeback(&mut self, client: ClientId, tx: TxId) -> Result<(), BusinessError> {
-        if self
-            .accounts
-            .get(&client)
-            .is_some_and(|account| account.locked)
-        {
-            return Err(BusinessError::AccountFrozen { client });
-        }
-
         let record = match self.deposits.get(&(client, tx)) {
             Some(record) => *record,
             None => {
