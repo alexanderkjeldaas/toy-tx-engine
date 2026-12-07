@@ -1,6 +1,6 @@
 use super::*;
 use proptest::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn positive(units: u64) -> PositiveAmount4 {
     PositiveAmount4::new(Amount4::try_from(units).expect("units fit in Amount4"))
@@ -76,7 +76,7 @@ struct RefAccount {
 
 /// Independent ledger used as the property oracle. It deliberately uses
 /// integer ten-thousandths and a different data layout from `AccountReducer`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct RefLedger {
     accounts: BTreeMap<u16, RefAccount>,
     deposits: BTreeMap<(u16, u32), RefDeposit>,
@@ -98,14 +98,6 @@ impl RefLedger {
                 if self.deposits.contains_key(&(client, tx)) {
                     return Err(());
                 }
-                if self
-                    .accounts
-                    .get(&client)
-                    .is_some_and(|account| account.locked)
-                {
-                    return Err(());
-                }
-
                 self.accounts.entry(client).or_default().available += amount;
                 self.deposits.insert(
                     (client, tx),
@@ -118,7 +110,7 @@ impl RefLedger {
 
             Operation::Withdrawal(_) => {
                 let account = self.accounts.get_mut(&client).ok_or(())?;
-                if account.locked || account.available < amount {
+                if account.available < amount {
                     return Err(());
                 }
                 account.available -= amount;
@@ -131,7 +123,7 @@ impl RefLedger {
                 }
 
                 let account = self.accounts.get_mut(&client).ok_or(())?;
-                if account.locked || account.available < record.amount {
+                if account.available < record.amount {
                     return Err(());
                 }
 
@@ -260,7 +252,34 @@ fn assert_invariants(reducer: &AccountReducer) {
             u64::from(total),
             u64::from(account.available) + u64::from(account.held)
         );
+        if account.locked {
+            assert!(
+                reducer
+                    .deposits
+                    .iter()
+                    .any(|((deposit_client, _), record)| {
+                        deposit_client == client && record.state == DepositState::ChargedBack
+                    }),
+                "a locked account must have a charged-back deposit"
+            );
+        }
     }
+}
+
+fn locked_clients(reducer: &AccountReducer) -> BTreeSet<u16> {
+    reducer
+        .accounts
+        .iter()
+        .filter(|(_, account)| account.locked)
+        .map(|(client, _)| client.0)
+        .collect()
+}
+
+fn assert_lock_monotonic(before: &BTreeSet<u16>, after: &BTreeSet<u16>) {
+    assert!(
+        before.is_subset(after),
+        "locked clients were unlocked: before={before:?}, after={after:?}"
+    );
 }
 
 /// Desired final deposit lifecycle for target-directed trace generation.
@@ -403,6 +422,66 @@ fn expected_target(target: &TargetAccount) -> (AccountView, DepositView) {
     ((0, available, held, locked), deposits)
 }
 
+fn spurious_candidates(target: &TargetAccount) -> Vec<Transaction> {
+    let mut candidates = Vec::new();
+
+    if let Some(first) = target.deposits.first() {
+        // Duplicate deposit key.
+        candidates.push(deposit(0, first.tx, 1));
+    }
+
+    let (account, _) = expected_target(target);
+    let available = account.1;
+    // Withdrawal beyond the target's available balance.
+    candidates.push(withdrawal(0, 50_000, available + 1));
+
+    // Unknown transaction ids.
+    candidates.push(dispute(0, 999_999));
+    candidates.push(resolve(0, 999_999));
+    candidates.push(chargeback(0, 999_999));
+
+    // Wrong lifecycle state for an existing deposit.
+    if let Some(deposit) = target.deposits.iter().find(|deposit| {
+        matches!(
+            deposit.state,
+            TargetState::Resolved | TargetState::ChargedBack
+        )
+    }) {
+        candidates.push(dispute(0, deposit.tx));
+    }
+    if let Some(deposit) = target
+        .deposits
+        .iter()
+        .find(|deposit| deposit.state == TargetState::Deposited)
+    {
+        candidates.push(resolve(0, deposit.tx));
+        candidates.push(chargeback(0, deposit.tx));
+    }
+
+    candidates
+}
+
+fn locked_target() -> impl Strategy<Value = TargetAccount> {
+    target_account().prop_map(|mut target| {
+        if let Some(first) = target.deposits.first_mut() {
+            first.state = TargetState::ChargedBack;
+        }
+        let max_withdrawal = target
+            .deposits
+            .iter()
+            .filter(|deposit| {
+                matches!(
+                    deposit.state,
+                    TargetState::Deposited | TargetState::Resolved
+                )
+            })
+            .map(|deposit| deposit.units)
+            .sum::<u64>();
+        target.withdrawal = target.withdrawal.min(max_withdrawal);
+        target
+    })
+}
+
 fn raw_transaction() -> impl Strategy<Value = Transaction> {
     (0u16..4, 1u32..=12, 0u8..5, 1u64..=1_000).prop_map(|(client, tx, kind, units)| {
         let operation = match kind {
@@ -427,12 +506,16 @@ proptest! {
     fn constructed_transitions_reach_target(target in target_account()) {
         let transactions = target_transactions(&target);
         let mut reducer = AccountReducer::default();
+        let mut locked = locked_clients(&reducer);
 
         for (index, transaction) in transactions.iter().enumerate() {
             prop_assert!(
                 reducer.apply_transaction(*transaction).is_ok(),
                 "operation {index} failed: {transaction:?}"
             );
+            let next_locked = locked_clients(&reducer);
+            assert_lock_monotonic(&locked, &next_locked);
+            locked = next_locked;
         }
 
         let (expected_account, expected_deposits) = expected_target(&target);
@@ -451,6 +534,7 @@ proptest! {
     ) {
         let mut reference = RefLedger::default();
         let mut reducer = AccountReducer::default();
+        let mut locked = locked_clients(&reducer);
 
         for (index, transaction) in transactions.iter().enumerate() {
             let expected = reference.apply(transaction);
@@ -464,6 +548,9 @@ proptest! {
                 transaction,
                 actual
             );
+            let next_locked = locked_clients(&reducer);
+            assert_lock_monotonic(&locked, &next_locked);
+            locked = next_locked;
             prop_assert_eq!(
                 actual_accounts(&reducer),
                 reference.accounts_view(),
@@ -478,5 +565,93 @@ proptest! {
             );
             assert_invariants(&reducer);
         }
+    }
+
+    #[test]
+    fn target_state_rejects_spurious_operations(
+        target in target_account(),
+        random_candidates in prop::collection::vec(raw_transaction(), 0..=8),
+    ) {
+        let transactions = target_transactions(&target);
+        let mut reference = RefLedger::default();
+        let mut reducer = AccountReducer::default();
+
+        for transaction in &transactions {
+            prop_assert!(reference.apply(transaction).is_ok());
+            prop_assert!(reducer.apply_transaction(*transaction).is_ok());
+        }
+
+        let mut candidates = spurious_candidates(&target);
+        candidates.extend(random_candidates);
+
+        for (index, candidate) in candidates.iter().enumerate() {
+            let mut probe = reference.clone();
+            if probe.apply(candidate).is_err() {
+                let before_accounts = actual_accounts(&reducer);
+                let before_deposits = actual_deposits(&reducer);
+                let result = reducer.apply_transaction(*candidate);
+                prop_assert!(
+                    result.is_err(),
+                    "spurious candidate {index} was accepted: {:?}",
+                    candidate
+                );
+                prop_assert_eq!(actual_accounts(&reducer), before_accounts);
+                prop_assert_eq!(actual_deposits(&reducer), before_deposits);
+            }
+        }
+    }
+
+    #[test]
+    fn locked_account_continues_processing_valid_operations(target in locked_target()) {
+        let mut reference = RefLedger::default();
+        let mut reducer = AccountReducer::default();
+        let mut locked = locked_clients(&reducer);
+
+        for transaction in &target_transactions(&target) {
+            prop_assert!(reference.apply(transaction).is_ok());
+            prop_assert!(reducer.apply_transaction(*transaction).is_ok());
+            let next_locked = locked_clients(&reducer);
+            assert_lock_monotonic(&locked, &next_locked);
+            locked = next_locked;
+        }
+
+        prop_assert!(locked.contains(&0));
+        prop_assert_eq!(actual_accounts(&reducer), reference.accounts_view());
+
+        let tail = [
+            deposit(0, 100_000, 5_000),
+            dispute(0, 100_000),
+            resolve(0, 100_000),
+            withdrawal(0, 100_001, 1_000),
+            deposit(0, 100_002, 2_000),
+            withdrawal(0, 100_003, 500),
+        ];
+
+        for (index, transaction) in tail.iter().enumerate() {
+            let expected = reference.apply(transaction);
+            let actual = reducer.apply_transaction(*transaction);
+            prop_assert!(
+                actual.is_ok() && expected.is_ok(),
+                "post-lock operation {index} failed: {:?}",
+                transaction
+            );
+            prop_assert_eq!(
+                actual_accounts(&reducer),
+                reference.accounts_view(),
+                "post-lock accounts after step {}",
+                index
+            );
+            prop_assert_eq!(
+                actual_deposits(&reducer),
+                reference.deposits_view(),
+                "post-lock deposits after step {}",
+                index
+            );
+            let next_locked = locked_clients(&reducer);
+            assert_lock_monotonic(&locked, &next_locked);
+            locked = next_locked;
+        }
+
+        prop_assert!(locked.contains(&0));
     }
 }
