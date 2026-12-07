@@ -165,3 +165,6 @@ mod tests {
         assert_eq!(errors.len(), 3);
     }
 }
+
+#[cfg(test)]
+mod proptests;
