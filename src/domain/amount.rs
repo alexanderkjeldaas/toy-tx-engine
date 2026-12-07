@@ -84,6 +84,11 @@ impl Amount4 {
         value.rescale(4);
         value.to_string()
     }
+
+    /// Render without trailing zeroes for human-facing account output.
+    pub fn format_output(self) -> String {
+        self.0.normalize().to_string()
+    }
 }
 
 impl TryFrom<Decimal> for Amount4 {
@@ -248,6 +253,13 @@ mod tests {
             Amount4::parse("100000000000000000"),
             Err(AmountError::TooLarge)
         );
+    }
+
+    #[test]
+    fn output_format_trims_trailing_zeroes() {
+        assert_eq!(Amount4::parse("2.0000").unwrap().format_output(), "2");
+        assert_eq!(Amount4::parse("1.5000").unwrap().format_output(), "1.5");
+        assert_eq!(Amount4::ZERO.format_output(), "0");
     }
 
     #[test]

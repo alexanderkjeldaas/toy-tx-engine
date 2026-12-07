@@ -104,9 +104,9 @@ fn write_accounts(accounts: &[Account]) -> Result<(), Box<dyn std::error::Error>
 
         writer.write_record([
             account.client.0.to_string(),
-            account.available.to_string(),
-            account.held.to_string(),
-            total.to_string(),
+            account.available.format_output(),
+            account.held.format_output(),
+            total.format_output(),
             account.locked.to_string(),
         ])?;
     }
