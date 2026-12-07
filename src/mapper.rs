@@ -1,3 +1,20 @@
+//! CSV input adapter.
+//!
+//! ```text
+//! ... CSV bytes ...
+//!        │
+//!        ▼
+//! ┌──────────┐   errors   ┌───────────┐
+//! │  Mapper  ├───────────►│ ErrorSink │
+//! └────┬─────┘            └───────────┘
+//!      │ Transaction
+//!      ▼
+//! ... MapReduce ...
+//! ```
+//!
+//! The mapper validates row shape, ids, operation names, and amounts. It does
+//! not know about accounts or reducer state.
+
 use crate::domain::{ClientId, Operation, PositiveAmount4, Transaction, TxId};
 use crate::engine::EngineError;
 use std::io::Read;

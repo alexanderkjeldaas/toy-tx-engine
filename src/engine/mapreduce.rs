@@ -1,3 +1,23 @@
+//! Map-reduce scheduler and recursive promotion.
+//!
+//! ```text
+//! ... ManagedReducers ...                 ... Router ...
+//!         │ watch::Usage
+//!         ▼
+//! ┌──────────────── Scheduler ─────────────────┐
+//! │ active usage / budget / freeze-in-flight   │
+//! │ ResourcePolicy::choose_eviction            │
+//! │ ResourcePolicy::choose_admission           │
+//! └───────┬────────────────────────┬───────────┘
+//!         │ Freeze / Thaw          │ Promote
+//!         ▼                        ▼
+//!   ... ManagedReducer ...    child MapReduce
+//! ```
+//!
+//! The scheduler is part of the map-reduce component, not the managed
+//! reducer. It observes usage reports and sends control commands; managed
+//! reducers own the mechanics of snapshot and spill.
+
 use super::error::EngineError;
 use super::log::replay_log;
 use super::managed::{run_managed_reducer, ManagedReducerConfig};

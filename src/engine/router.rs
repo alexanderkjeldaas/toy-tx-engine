@@ -1,3 +1,27 @@
+//! Recursive shard router.
+//!
+//! ```text
+//! ... MapReduce ...
+//!       │ item
+//!       ▼
+//! ┌──────────────────┐
+//! │ parent Router    │  route(key) = current bit window
+//! └───┬────┬────┬────┘
+//!     │    │    └──────────────► shard N ──► ...
+//!     │    └───────────────────► ...
+//!     ▼
+//! ┌──────────────────────────────┐
+//! │ child Router                 │
+//! │ asserts ancestor bits        │
+//! │ routes the next bit window   │
+//! └──────────────┬───────────────┘
+//!                ▼
+//!              ... ManagedReducer ...
+//! ```
+//!
+//! A child router is self-contained: it rejects items outside its ancestor
+//! shard's domain instead of relying on the map-reduce engine to mask bits.
+
 use super::resource::ShardId;
 use std::sync::Arc;
 use thiserror::Error;

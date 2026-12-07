@@ -16,4 +16,7 @@ Before finishing a change, run:
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+
+cd proofs
+nix shell nixpkgs#lean4 --command lake build
 ```

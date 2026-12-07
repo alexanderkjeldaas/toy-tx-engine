@@ -1,3 +1,25 @@
+//! Async protocol adapter for one reducer shard.
+//!
+//! ```text
+//! ... Scheduler ...                       ... Router ...
+//!        │ control                              │ data
+//!        ▼                                      ▼
+//! ┌────────────────── ManagedReducer ───────────────────┐
+//! │ active:  item ──► inner.apply                        │
+//! │ frozen:  item ──► spill log ──► disk                 │
+//! │ freeze:  inner.snapshot ──► disk                     │
+//! │ thaw:    disk ──► restore ──► replay spill log       │
+//! │ usage:   watch::Usage ──► ...                        │
+//! └───────────────────────────┬──────────────────────────┘
+//!                             ▼
+//!                     AccountReducer
+//!                     or child MapReduce
+//! ```
+//!
+//! This is the only engine component that knows about channels, snapshots,
+//! spill files, and freeze/thaw commands. The inner `Reducer` remains a pure
+//! synchronous state machine.
+
 use super::error::EngineError;
 use super::log::{load_snapshot, save_snapshot, LogReader, LogWriter};
 use super::protocol::{Control, SchedulerEvent};

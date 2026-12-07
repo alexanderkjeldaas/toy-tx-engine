@@ -21,11 +21,22 @@ Accounts are written to stdout; row-level and business errors go to stderr.
 Example:
 
 ```csv
-type,client,tx,amount
-deposit,1,1,100.00
-withdrawal,1,2,30.00
-dispute,1,1
-resolve,1,1
+type, client, tx, amount
+deposit, 1, 1, 1.0
+deposit, 2, 2, 2.0
+deposit, 1, 3, 2.0
+withdrawal, 1, 4, 1.5
+withdrawal, 2, 5, 3.0
+```
+
+The second withdrawal is larger than client 2's available balance, so it is
+reported as an error; the account remains at 2. The account output uses minimal
+decimal notation:
+
+```csv
+client,available,held,total,locked
+1,1.5,0,1.5,false
+2,2,0,2,false
 ```
 
 ## Domain
@@ -54,8 +65,9 @@ struct Account {
 ```
 
 `Amount4` and `PositiveAmount4` wrap `rust_decimal::Decimal` and enforce
-non-negative/positive values with at most four fractional digits. CSV output is
-always rendered with four fractional digits.
+non-negative/positive values with at most four fractional digits. Input accepts
+up to four fractional digits; account output uses minimal decimal notation
+(`2`, `1.5`, `0`).
 
 A disputable deposit is kept as:
 
@@ -81,9 +93,9 @@ The deposit registry is the resource unit: `used = deposits.len()`.
 
 ### Assumptions
 
-- A locked account rejects deposits, withdrawals, and new disputes, but
-  resolve/chargeback of an already-disputed deposit is still allowed so held
-  funds can unwind.
+- `locked` is reporting state, not an operational gate. Deposits, withdrawals,
+  disputes, resolves, and chargebacks continue to be processed after a
+  chargeback; `locked` only moves from false to true and is never cleared.
 - A dispute that would make `available` negative is an error and leaves the
   account unchanged.
 - A missing deposit and a deposit belonging to another client are both reported
@@ -99,39 +111,138 @@ The deposit registry is the resource unit: `used = deposits.len()`.
   finishes. If it is promoted, the child map-reduce replays the shard history
   and reports the errors exactly once.
 
-## Pipeline
+## Architecture diagrams
+
+The diagrams are intentionally composable: each zoom shows one component and
+draws the surrounding system as `...`.
+
+### Overall pipeline
 
 ```text
 CSV
- |
- v
-Mapper (parse + row invariants)
- |
- +--> ErrorSink
- |
- v
-MapReduce
- +-- Router
- +-- Scheduler (budget, active usage, ResourcePolicy)
- +-- ManagedReducer[0..N]
-       +-- Active | Frozen + spill log
-       +-- watch::Usage --> Scheduler
-       +-- control <------ Scheduler
-       +-- inner:
-             AccountReducer
-             or child MapReduce (promotion)
- |
- v
-AccountCollector --> sorted CSV
+ │
+ ▼
+┌──────────┐   errors   ┌───────────┐
+│  Mapper  ├───────────►│ ErrorSink │
+└────┬─────┘            └───────────┘
+     │ Transaction
+     ▼
+┌──────────────────────────── MapReduce ────────────────────────────┐
+│  Router ──► shard data channels ──► ManagedReducer[0..N]          │
+│                                      │                            │
+│                                      └──► AccountReducer / child  │
+│  Scheduler ◄── watch::Usage ─────────┘       MapReduce            │
+│      │                                                            │
+│      └── control: Freeze / Thaw / Shutdown                        │
+└───────────────────────────────┬───────────────────────────────────┘
+                                │ accounts
+                                ▼
+                       AccountCollector ──► sorted CSV
 ```
 
-Data path inside one level:
+### MapReduce zoom
+
+```text
+                     input items
+                          │
+                    ┌─────▼─────┐
+                    │  Router   │
+                    └──┬──┬──┬──┘
+           shard 0     │  │  │     shard N
+                       ▼  ▼  ▼
+              ┌────────────────────────┐
+              │ ManagedReducer[0..N]   │
+              └───────────┬────────────┘
+                          │ usage watch
+              ┌───────────▼────────────┐
+              │       Scheduler        │
+              │ budget + ResourcePolicy│
+              └───────────┬────────────┘
+                          │ freeze / thaw
+                          ▼
+                         ...
+```
+
+### Router zoom
+
+```text
+... MapReduce ...
+      │ item
+      ▼
+┌──────────────────┐
+│ parent Router    │  route(key) = current bit window
+└───┬────┬────┬────┘
+    │    │    └──────────────► shard N ──► ...
+    │    └───────────────────► ...
+    ▼
+┌──────────────────────────────┐
+│ child Router                 │
+│ asserts ancestor bits        │
+│ routes the next bit window   │
+└──────────────┬───────────────┘
+               ▼
+             ... ManagedReducer ...
+```
+
+### Scheduler zoom
+
+```text
+... ManagedReducers ...                 ... Router ...
+        │ watch::Usage
+        ▼
+┌──────────────── Scheduler ─────────────────┐
+│ active usage / budget / freeze-in-flight   │
+│ ResourcePolicy::choose_eviction            │
+│ ResourcePolicy::choose_admission           │
+└───────┬────────────────────────┬───────────┘
+        │ Freeze / Thaw          │ Promote
+        ▼                        ▼
+  ... ManagedReducer ...    child MapReduce
+```
+
+### ManagedReducer zoom
+
+```text
+... Scheduler ...                       ... Router ...
+       │ control                              │ data
+       ▼                                      ▼
+┌────────────────── ManagedReducer ───────────────────┐
+│ active:  item ──► inner.apply                        │
+│ frozen:  item ──► spill log ──► disk                 │
+│ freeze:  inner.snapshot ──► disk                     │
+│ thaw:    disk ──► restore ──► replay spill log       │
+│ usage:   watch::Usage ──► ...                        │
+└───────────────────────────┬──────────────────────────┘
+                            ▼
+                    AccountReducer
+                    or child MapReduce
+```
+
+### AccountReducer zoom
+
+```text
+... ManagedReducer ...
+          │ Transaction
+          ▼
+┌──────────────── AccountReducer ─────────────────┐
+│ accounts: client ──► Account                    │
+│ deposits: (client, tx) ──► DepositRecord        │
+│                                                  │
+│ Deposit / Withdrawal / Dispute / Resolve /       │
+│ Chargeback                                       │
+└─────────────────────────┬────────────────────────┘
+                          ▼
+                  Accounts / errors
+                          ...
+```
+
+The data path inside one map-reduce level is:
 
 ```text
 Router -> per-shard data channel -> ManagedReducer -> AccountReducer
 ```
 
-Promotion path:
+Promotion replaces the leaf reducer with a child map-reduce:
 
 ```text
 ManagedReducer -> child MapReduce -> child Router -> ... -> AccountReducer
@@ -179,7 +290,20 @@ src/engine/mapreduce.rs scheduler, sharding, promotion
 src/main.rs             CLI and CSV output
 tests/integration.rs    end-to-end sharding/freeze/thaw/promotion tests
 tests/properties.rs     budget and router-schedule invariance properties
+proofs/                 Lean 4 reducer, router, and map-reduce proofs
 ```
 
 Property tests live next to the code they cover (`src/*/proptests.rs`), with
 additional engine-level properties in `tests/properties.rs`.
+
+## Formal proofs
+
+A Lean 4 model and proof suite lives in [`proofs/`](proofs/README.md). It models
+the account reducer, the recursive router, and the map-reduce completion plan,
+and proves the balance invariants, no-over-withdrawal, chargeback-locks, router
+window properties, and per-client sharding equivalence. Build it with:
+
+```sh
+cd proofs
+nix shell nixpkgs#lean4 --command lake build
+```
