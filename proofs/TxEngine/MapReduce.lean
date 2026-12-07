@@ -11,6 +11,17 @@ def run (s : State) : List Transaction → State × List Error
           let result := run s rest
           (result.1, e :: result.2)
 
+theorem run_frozen
+    (s : State) (txs : List Transaction) (h : s.locked = true) :
+    (run s txs).1 = s := by
+  induction txs generalizing s with
+  | nil => simp [run]
+  | cons tr rest ih =>
+      simp only [run]
+      obtain ⟨error, herror⟩ := apply_frozen_error s tr h
+      simp [herror]
+      exact ih s h
+
 theorem run_preserves_invariant
     (s : State) (txs : List Transaction) (result : State × List Error)
     (hinv : invariant s) (h : run s txs = result) :

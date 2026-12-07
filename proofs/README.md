@@ -31,11 +31,16 @@ Reducer invariants:
 - `total_eq_available_add_held`: `total s = s.available + s.held`.
 - `run_preserves_invariant`: processing a transaction list preserves the
   account invariant, including errors (errors leave the state unchanged).
+- `apply_frozen_error`: every operation on a frozen account returns an error.
+- `run_frozen`: after an account is frozen, processing any transaction list
+  leaves its state unchanged. This is the lock-monotonicity/immutability proof.
 - `invariant_no_over_withdraw`, `process_no_over_withdraw`,
   `run_no_over_withdraw`: cumulative withdrawals never exceed deposits.
 - `invariant_chargeback_locked`, `process_chargeback_locked`,
   `run_chargeback_locked`: any state containing a charged-back deposit is
   marked locked.
+- `doDeposit`, `doWithdraw`, `doDispute`, `doResolve`, and `doChargeback`
+  reject all operations on a locked account.
 - `invariant` also contains `held = disputedSum deposits` and a conservation
   equation:
   `available + held + withdrawn + chargedBackSum = sumAmounts`.
@@ -71,5 +76,7 @@ property tests.
 - The Lean model assumes every transaction for a client can be processed in
   order and that a client state fits the budget. A single client whose state
   cannot fit is the Rust over-budget fallback and is outside the theorem.
+- Frozen accounts reject every later transaction; those transactions are not
+  reflected in the model state, matching the Rust engine.
 - The lean model does not model decimal formatting, CSV parsing, or the
   asynchronous freeze/thaw protocol.
