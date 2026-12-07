@@ -181,5 +181,5 @@ tests/integration.rs    end-to-end sharding/freeze/thaw/promotion tests
 tests/properties.rs     budget and router-schedule invariance properties
 ```
 
-Property tests live next to the code they cover (`src/accounts/proptests.rs`,
-`src/domain/amount/proptests.rs`, and `src/engine/router/proptests.rs`).
+Property tests live next to the code they cover (`src/*/proptests.rs`), with
+additional engine-level properties in `tests/properties.rs`.
