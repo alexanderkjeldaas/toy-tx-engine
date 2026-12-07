@@ -259,3 +259,6 @@ mod tests {
         assert!(b.checked_sub(a).is_none());
     }
 }
+
+#[cfg(test)]
+mod proptests;
